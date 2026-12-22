@@ -1,0 +1,9 @@
+Orange Monitor aşağıdaki açık kaynak bileşenleri kullanır (değiştirilmeden):
+
+LibreHardwareMonitorLib 0.9.6 - MPL 2.0 - https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+RAMSPDToolkit-NDD, DiskInfoToolkit, BlackSharp.Core - https://github.com/Blacktempel
+HidSharp - Apache 2.0 - https://www.zer7.com/software/hidsharp
+System.* paketleri - MIT - https://github.com/dotnet
+PawnIO sürücüsü - https://pawnio.eu - https://github.com/namazso/PawnIO
+
+MPL 2.0 metni: MPL-2.0.txt
