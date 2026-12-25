@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -9,10 +9,7 @@ namespace OrangeMonitor
     /// <summary>Sensörleri LibreHardwareMonitorLib ile okur. Yalnız okur, fan vb. ayarlamaz.</summary>
     public class LhmKaynak : IKaynak
     {
-        readonly Computer pc = new Computer {
-            IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true,
-            IsMotherboardEnabled = true, IsStorageEnabled = true };
-        bool acik;
+        Computer pc; // null: kapalı, ilk okumada açılır
 
         public bool SurucuVar { get { return LibreHardwareMonitor.PawnIo.PawnIo.IsInstalled; } }
 
@@ -32,10 +29,18 @@ namespace OrangeMonitor
         // Her donanım kendi hızında okunur. hafif = program arka planda (oyun oynanıyor olabilir).
         readonly Stopwatch saat = Stopwatch.StartNew();
         readonly Dictionary<IHardware, long> son = new Dictionary<IHardware, long>();
+        readonly Dictionary<IHardware, double> sure = new Dictionary<IHardware, double>(); // ortalama okuma süresi, ms
         static readonly Dictionary<SensorType, string> turAd = Enum.GetValues(typeof(SensorType)).Cast<SensorType>().Distinct().ToDictionary(x => x, x => x.ToString());
+        readonly HashSet<IHardware> bozuk = new HashSet<IHardware>(); // son okuması başarısız: eski değeri gösterilmez
         bool asilGpuVar;
 
+        /// <summary>Tür aralığı ile yük sınırının büyüğü: hiçbir cihaz arka planda zamanın %1'inden fazlasını yiyemez.</summary>
         int Aralik(IHardware h, bool hafif)
+        {
+            double ms; sure.TryGetValue(h, out ms);
+            return Math.Max(TurAralik(h, hafif), (int)Math.Min(60000, ms * (hafif ? 100 : 30)));
+        }
+        int TurAralik(IHardware h, bool hafif)
         {
             switch (h.HardwareType)
             {
@@ -54,10 +59,13 @@ namespace OrangeMonitor
             {
                 bool ilk = !son.ContainsKey(h);
                 son[h] = simdi;
-                try { h.Update(); } catch (Exception) { return; } // tek bozuk cihaz diğerlerini durdurmasın
-                if (ilk) foreach (var x in h.Sensors) x.ValuesTimeWindow = TimeSpan.Zero; // kütüphane 24 saatlik geçmiş biriktirmesin
+                try { h.Update(); bozuk.Remove(h); }
+                catch (Exception e) { Gunluk.Yaz("Okunamadı: " + h.Name, e); bozuk.Add(h); } // tek bozuk cihaz diğerlerini durdurmasın
+                double gecen = saat.Elapsed.TotalMilliseconds - simdi, ort;
+                if (!ilk) sure[h] = sure.TryGetValue(h, out ort) ? (ort * 3 + gecen) / 4 : gecen; // ilk okuma hazırlık içerir, sayılmaz
+                foreach (var x in h.Sensors) if (x.ValuesTimeWindow != TimeSpan.Zero) x.ValuesTimeWindow = TimeSpan.Zero; // kütüphane 24 saatlik geçmiş biriktirmesin
             }
-            foreach (var x in h.Sensors)
+            if (!bozuk.Contains(h)) foreach (var x in h.Sensors)
                 if (x.Value.HasValue && !float.IsNaN(x.Value.Value) && !float.IsInfinity(x.Value.Value))
                     s.Add(new Olcum { Tur = turAd[x.SensorType], Ad = x.Name, Deger = x.Value.Value });
             foreach (var a in h.SubHardware) Topla(a, s, hafif);
@@ -65,7 +73,11 @@ namespace OrangeMonitor
 
         public List<Donanim> Oku(bool hafif)
         {
-            if (!acik) { pc.Open(); acik = true; }
+            if (pc == null)
+            {
+                var yeni = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsMotherboardEnabled = true, IsStorageEnabled = true };
+                yeni.Open(); pc = yeni;
+            }
             var liste = pc.Hardware;
             asilGpuVar = liste.Any(h => h.HardwareType == HardwareType.GpuNvidia);
             var sonuc = new List<Donanim>();
@@ -81,7 +93,9 @@ namespace OrangeMonitor
             return sonuc;
         }
 
-        public string Rapor() { return pc.GetReport(); }
-        public void Kapat() { if (acik) pc.Close(); }
+        public string Rapor() { return pc == null ? "Sensörler henüz açılmadı." : pc.GetReport(); }
+        public void Kapat() { var p = pc; pc = null; son.Clear(); sure.Clear(); bozuk.Clear(); if (p != null) p.Close(); }
+        /// <summary>Uykudan dönüşte ya da art arda hatada cihazları baştan tanır (sonraki okumada açılır).</summary>
+        public void YenidenAc() { Kapat(); }
     }
 }

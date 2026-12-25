@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -7,7 +7,7 @@ namespace OrangeMonitor
 {
     public class Olcum { public string Tur, Ad; public double Deger; }
     public class Donanim { public string Id, Tur, Ad; public List<Olcum> S = new List<Olcum>(); }
-    public interface IKaynak { List<Donanim> Oku(bool hafif); string Rapor(); bool SurucuVar { get; } void Kapat(); }
+    public interface IKaynak { List<Donanim> Oku(bool hafif); string Rapor(); bool SurucuVar { get; } void Kapat(); void YenidenAc(); }
 
     public class Satir { public string Ad, Yazi; public int Seviye; public bool Ozet; }   // seviye: -2 düz, -1 yok, 0 iyi, 1 sıcak, 2 çok sıcak
     public class Cubuk { public string Ad, Yazi; public double Yuzde; public double? Sicaklik; }

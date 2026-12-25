@@ -1,4 +1,4 @@
-Unicode True
+﻿Unicode True
 !include MUI2.nsh
 !include x64.nsh
 !define AD "Orange Monitor"
@@ -9,11 +9,11 @@ InstallDir "$PROGRAMFILES64\Orange Monitor"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 ManifestDPIAware true
-VIProductVersion 1.4.0.0
+VIProductVersion 1.5.1.0
 VIAddVersionKey /LANG=1055 ProductName "${AD}"
 VIAddVersionKey /LANG=1055 CompanyName "Orange Yazılım"
 VIAddVersionKey /LANG=1055 FileDescription "${AD} Kurulum"
-VIAddVersionKey /LANG=1055 FileVersion "1.4.0.0"
+VIAddVersionKey /LANG=1055 FileVersion "1.5.1.0"
 VIAddVersionKey /LANG=1055 LegalCopyright "Orange Yazılım"
 !define MUI_ICON orange.ico
 !define MUI_UNICON orange.ico
@@ -35,8 +35,8 @@ Section "Orange Monitor" S1
   Pop $0
   Sleep 500
   SetOutPath "$INSTDIR"
-  File cikti/*.dll
-  File cikti/OrangeMonitor.exe
+  File lib\*.dll
+  File cikti\OrangeMonitor.exe
   File LISANSLAR.txt
   File /oname=MPL-2.0.txt MPL-2.0.txt
   WriteUninstaller "$INSTDIR\Kaldir.exe"
@@ -45,7 +45,7 @@ Section "Orange Monitor" S1
   CreateShortcut "$DESKTOP\Orange Monitor.lnk" "$INSTDIR\OrangeMonitor.exe"
   SetRegView 64
   WriteRegStr HKLM "${KAYIT}" DisplayName "${AD}"
-  WriteRegStr HKLM "${KAYIT}" DisplayVersion "1.4.0"
+  WriteRegStr HKLM "${KAYIT}" DisplayVersion "1.5.1"
   WriteRegStr HKLM "${KAYIT}" Publisher "Orange Yazılım"
   WriteRegStr HKLM "${KAYIT}" DisplayIcon "$INSTDIR\OrangeMonitor.exe"
   WriteRegStr HKLM "${KAYIT}" UninstallString '"$INSTDIR\Kaldir.exe"'
@@ -61,7 +61,7 @@ Section "PawnIO sensör sürücüsü" S2
   ${OrIf} $1 < 2
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
-    File indir/PawnIO_setup.exe
+    File lib\PawnIO_setup.exe
     DetailPrint "PawnIO sürücüsü kuruluyor..."
     ExecWait '"$PLUGINSDIR\PawnIO_setup.exe" -install' $2
     SetOutPath "$INSTDIR"
@@ -87,6 +87,8 @@ Function .onInit
 FunctionEnd
 
 Section Uninstall
+  nsExec::Exec 'schtasks /delete /tn "Orange Monitor" /f'
+  Pop $0
   nsExec::Exec 'taskkill /F /IM OrangeMonitor.exe'
   Pop $0
   Sleep 500

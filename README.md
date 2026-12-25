@@ -12,6 +12,8 @@ Windows için sade sıcaklık ve sistem monitörü: işlemci, ekran kartı, VRAM
 - Kart ve Liste görünümü, Değer / Min / Max
 - Mini liste: her şeyin üstünde duran, istediğin yere sürüklenen küçük liste (dikey ya da yatay)
 - Hayalet mod: tıklamalar mini listenin içinden geçer
+- Sıcaklık uyarısı: çok ısınan satır mini listede kırmızı yanıp söner, istenirse ses çalar
+- Windows ile başlama
 - Arka plandayken sensörleri seyrek okur
 - İnternete bağlanan kod içermez, veri toplamaz
 
@@ -34,7 +36,7 @@ Oyunda görünmesi için oyunu çerçevesiz pencere (borderless) modunda çalı�
 
 ## Derleme
 
-Ubuntu ya da WSL üzerinde `./derle.sh`. Gerekli paketler dosyanın başında yazar.
+Windows'da `derle.bat` dosyasına çift tıkla (kurulum dosyası için NSIS gerekir). Visual Studio ile `OrangeMonitor.csproj` de açılabilir.
 
 ## Kullanılan bileşenler
 

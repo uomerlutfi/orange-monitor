@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -11,12 +11,6 @@ using System.Windows.Forms;
 
 namespace OrangeMonitor
 {
-    class Tuval : Panel
-    {
-        public Tuval() { DoubleBuffered = true; ResizeRedraw = true; AutoScroll = true; }
-        protected override Point ScrollToControl(Control c) { return AutoScrollPosition; }
-    }
-
     public class Pencere : Form
     {
         static Color R(int rgb) { return Color.FromArgb(255, Color.FromArgb(rgb)); }
@@ -26,6 +20,8 @@ namespace OrangeMonitor
 
         [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint degistirici, uint tus);
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int ne, ref int deger, int boy);
 
         readonly Ayar ayar = Ayar.Yukle();
         readonly ContextMenuStrip menu = new ContextMenuStrip();
@@ -47,16 +43,23 @@ namespace OrangeMonitor
         readonly Dictionary<int, Font> yaziTipi = new Dictionary<int, Font>();
         readonly object kilit = new object(); // sensör kütüphanesine aynı anda tek iş parçacığı girer
         readonly Thread okur;
-        volatile bool dur, arkada;
+        volatile bool dur, arkada, uyku, yenidenAc;
+        bool arkaBasla, basladi, tus9, tus10; // tus: kısayolu başka program kapmadıysa true
+        readonly Uyari uyari = new Uyari();
+        readonly Stopwatch saat = Stopwatch.StartNew();
+        long sonIyi, uykuBasi, sonSes = -60000, sonBalon = -300000, denemeBitis; // saat üzerinden ms
+        readonly System.Windows.Forms.Timer bekci = new System.Windows.Forms.Timer { Interval = 15000 }; // okuma takılırsa eski değeri gösterme
         readonly AutoResetEvent uyandir = new AutoResetEvent(false);
         double okumaMs, yuk = -1; // programın kendi yükü, menüde gösterilir
         List<Kart> kartlar;
         string hata;
         readonly float o;
 
-        public Pencere(IKaynak k)
+        /// <param name="arka">Windows ile başladı: pencere açılmaz, yalnız mini liste gelir.</param>
+        public Pencere(IKaynak k, bool arka)
         {
-            kaynak = k;
+            kaynak = k; arkaBasla = arka;
+            ToolStripManager.Renderer = new KoyuCizer();
             using (var g = CreateGraphics()) o = Math.Max(1f, g.DpiX / 96f);
             AutoScaleMode = AutoScaleMode.None;
             Text = "Orange Monitor";
@@ -81,7 +84,7 @@ namespace OrangeMonitor
             ust.Controls.Add(durum); ust.Controls.Add(sag); // Fill olan önce eklenir
             tuval.ContextMenuStrip = menu;
 
-            tuval.Dock = DockStyle.Fill; tuval.BackColor = Arka;
+            tuval.Olcek = o; tuval.Dock = DockStyle.Fill; tuval.BackColor = Arka;
             tuval.Paint += Ciz; tuval.MouseClick += ListeTikla;
             tuval.MouseEnter += (s, e) => { if (ActiveForm == this) tuval.Focus(); };
             Controls.Add(tuval); Controls.Add(ust);
@@ -93,7 +96,15 @@ namespace OrangeMonitor
             Resize += (s, e) => { if (WindowState == FormWindowState.Minimized) Hide(); };
 
             okur = new Thread(Dongu) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
-            Shown += (s, e) => { YerYukle(); if (ayar.Mini && mini == null) MiniAc(true); if (okur.ThreadState.HasFlag(System.Threading.ThreadState.Unstarted)) okur.Start(); };
+            if (arkaBasla) WindowState = FormWindowState.Minimized;
+            Shown += (s, e) =>
+            {
+                if (arkaBasla) { arkada = true; Hide(); } else YerYukle();
+                if (arkaBasla || ayar.Mini) MiniAc(true);
+                Basla();
+            };
+            bekci.Tick += (s, e) => { if (!uyku && saat.ElapsedMilliseconds - sonIyi > 90000) SensorSustu(); };
+            Microsoft.Win32.SystemEvents.PowerModeChanged += Guc;
             Activated += (s, e) => { if (arkada) { arkada = false; uyandir.Set(); } };
             Deactivate += (s, e) => arkada = true;
             ResizeBegin += (s, e) => eldeBoy = Size;
@@ -108,7 +119,22 @@ namespace OrangeMonitor
                 }
                 dur = true; uyandir.Set(); tepsi.Visible = false;
             };
-            FormClosed += (s, e) => { if (Monitor.TryEnter(kilit, 3000)) try { kaynak.Kapat(); } catch (Exception) { } finally { Monitor.Exit(kilit); } };
+            FormClosed += (s, e) => { Microsoft.Win32.SystemEvents.PowerModeChanged -= Guc; if (Monitor.TryEnter(kilit, 3000)) try { kaynak.Kapat(); } catch (Exception) { } finally { Monitor.Exit(kilit); } };
+        }
+
+        void Basla() { if (basladi) return; basladi = true; okur.Start(); bekci.Start(); }
+
+        // ------------------------------------------------- uyku ve takılma
+        void Guc(object s, Microsoft.Win32.PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == Microsoft.Win32.PowerModes.Suspend) { uykuBasi = saat.ElapsedMilliseconds; uyku = true; }
+            else if (e.Mode == Microsoft.Win32.PowerModes.Resume) { sonIyi = saat.ElapsedMilliseconds; yenidenAc = true; uyku = false; uyandir.Set(); }
+        }
+        void SensorSustu()
+        {
+            Gunluk.Yaz("Sensörler 90 saniyedir yanıt vermiyor", null);
+            durum.Text = "Sensörler yanıt vermiyor"; durum.ForeColor = Kirmizi;
+            if (mini != null) mini.Guncelle(new List<MiniSatir>(), new HashSet<string>());
         }
 
         // ------------------------------------------------- pencere boyutu ve yeri
@@ -118,7 +144,7 @@ namespace OrangeMonitor
         /// <summary>Kullanıcı elle boyut vermediyse pencere içeriğe göre açılır, büyümesi sınırlıdır.</summary>
         void ModUygula()
         {
-            tuval.AutoScrollPosition = Point.Empty;
+            tuval.Kay = 0;
             if (WindowState != FormWindowState.Normal) { tuval.Invalidate(); return; }
             var a = Screen.FromControl(this).WorkingArea;
             ClientSize = new Size(Math.Min(ModEn(), a.Width - P(20)), ModKayit[1] > 0 ? ModKayit[1] : ClientSize.Height);
@@ -161,14 +187,20 @@ namespace OrangeMonitor
                 yaziTipi[a] = f = new Font("Segoe UI", boy * o, kalin ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
             return f;
         }
-        void Goster() { Show(); WindowState = FormWindowState.Normal; Activate(); }
+        void Goster()
+        {
+            Show(); WindowState = FormWindowState.Normal;
+            if (arkaBasla) { arkaBasla = false; YerYukle(); } // gizli başladıysa yer ve boyut ilk açılışta yüklenir
+            Activate();
+        }
 
         // ------------------------------------------------- mini liste ve kısayollar
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
+            try { int bir = 1; if (DwmSetWindowAttribute(Handle, 20, ref bir, 4) != 0) DwmSetWindowAttribute(Handle, 19, ref bir, 4); } catch (Exception) { } // koyu başlık çubuğu
             // Ctrl+Shift (0x6) + F9 / F10. Ctrl+Alt bilerek yok: Türkçe klavyede AltGr ile çakışır
-            try { RegisterHotKey(Handle, 1, 0x4006, 0x78); RegisterHotKey(Handle, 2, 0x4006, 0x79); } catch (Exception) { }
+            try { tus9 = RegisterHotKey(Handle, 1, 0x4006, 0x78); tus10 = RegisterHotKey(Handle, 2, 0x4006, 0x79); } catch (Exception) { }
         }
         protected override void OnHandleDestroyed(EventArgs e)
         {
@@ -187,10 +219,10 @@ namespace OrangeMonitor
             if (ac && mini == null)
             {
                 mini = new Mini(ayar, o, menu);
-                if (kartlar != null) mini.Guncelle(Hazirla.MiniListe(kartlar));
+                if (kartlar != null) mini.Guncelle(Hazirla.MiniListe(kartlar), uyari.Etkin);
                 mini.Show();
             }
-            else if (!ac && mini != null) { mini.Dispose(); mini = null; if (!Visible) Goster(); }
+            else if (!ac && mini != null) { mini.Dispose(); mini = null; } // büyük pencere açılmaz: oyundan odak çalardı
             ayar.Mini = mini != null; ayar.Kaydet();
         }
         void HayaletYap(bool ac) { ayar.Hayalet = ac; if (mini == null) MiniAc(true); AyarUygula(); }
@@ -198,21 +230,39 @@ namespace OrangeMonitor
         {
             ayar.Kaydet();
             if (mini == null) return;
-            if (kartlar != null) mini.Guncelle(Hazirla.MiniListe(kartlar));
+            if (kartlar != null) mini.Guncelle(Hazirla.MiniListe(kartlar), uyari.Etkin);
             mini.Uygula();
         }
 
+        /// <summary>Menü her açılışta güncel durumla kurulur; eskisi alt menüleriyle birlikte bırakılmazsa bellek birikir.</summary>
+        void MenuTemizle()
+        {
+            var eski = menu.Items.Cast<ToolStripItem>().ToList(); menu.Items.Clear();
+            Action<ToolStripItem> birak = null;
+            birak = i =>
+            {
+                var m = i as ToolStripMenuItem;
+                if (m != null && m.HasDropDownItems)
+                {
+                    var alt = m.DropDown;
+                    foreach (var x in m.DropDownItems.Cast<ToolStripItem>().ToList()) birak(x);
+                    i.Dispose(); alt.Dispose();
+                }
+                else i.Dispose();
+            };
+            foreach (var i in eski) birak(i);
+        }
         void MenuKur()
         {
-            menu.Items.Clear();
+            MenuTemizle();
             Action<ToolStripItemCollection, string, bool, Action, string> ekle = (yer, ad, secili, is_, kisayol) =>
             {
                 var i = new ToolStripMenuItem(ad) { Checked = secili, ShortcutKeyDisplayString = kisayol };
                 i.Click += (s, e) => is_(); yer.Add(i);
             };
             if (!Visible) { ekle(menu.Items, "Pencereyi aç", false, Goster, null); menu.Items.Add(new ToolStripSeparator()); }
-            ekle(menu.Items, "Mini liste", mini != null, () => MiniAc(mini == null), "Ctrl+Shift+F9");
-            ekle(menu.Items, "Hayalet mod", ayar.Hayalet, () => HayaletYap(!ayar.Hayalet), "Ctrl+Shift+F10");
+            ekle(menu.Items, "Mini liste", mini != null, () => MiniAc(mini == null), tus9 ? "Ctrl+Shift+F9" : "kısayol dolu");
+            ekle(menu.Items, "Hayalet mod", ayar.Hayalet, () => HayaletYap(!ayar.Hayalet), tus10 ? "Ctrl+Shift+F10" : "kısayol dolu");
             var ma = new ToolStripMenuItem("Mini liste ayarları");
             var duz = new ToolStripMenuItem("Düzen"); var say = new ToolStripMenuItem("Görünürlük"); var boy = new ToolStripMenuItem("Yazı boyutu"); var sat = new ToolStripMenuItem("Satırlar");
             ekle(duz.DropDownItems, "Dikey (alt alta)", !ayar.Yatay, () => { ayar.Yatay = false; AyarUygula(); }, null);
@@ -227,25 +277,78 @@ namespace OrangeMonitor
             ekle(menu.Items, "Tüm sensörleri göster", ayar.Ayrinti, () => { ayar.Ayrinti = !ayar.Ayrinti; ayar.Kaydet(); ModUygula(); }, null);
             ekle(menu.Items, "Min / Max sıfırla", false, () => { agac.Sifirla(); tepe.Clear(); if (kartlar != null) agac.Guncelle(kartlar); tuval.Invalidate(); }, null);
             ekle(menu.Items, "Pencere boyutunu sıfırla", false, () => { ModKayit[0] = ModKayit[1] = 0; ayar.Kaydet(); ModUygula(); }, null);
-            ekle(menu.Items, "Sensör raporu kaydet…", false, RaporKaydet, null);
+            menu.Items.Add(new ToolStripSeparator());
+            ekle(menu.Items, "Windows ile başlat", Baslangic.Acik, BaslatDegis, null);
+            var uy = new ToolStripMenuItem("Sıcaklık uyarısı"); var so = new ToolStripMenuItem("Sorun giderme");
+            ekle(uy.DropDownItems, "Çok ısınınca uyar", ayar.Uyar, () => { ayar.Uyar = !ayar.Uyar; uyari.Temizle(); AyarUygula(); }, null);
+            ekle(uy.DropDownItems, "Sesli uyarı", ayar.Ses, () => { ayar.Ses = !ayar.Ses; ayar.Kaydet(); }, null);
+            ekle(uy.DropDownItems, "Uyarıyı dene", false, UyariDene, null);
+            ekle(so.DropDownItems, "Sensör raporu kaydet…", false, RaporKaydet, null);
+            ekle(so.DropDownItems, "Hata günlüğü klasörü", false, () => { try { Directory.CreateDirectory(Gunluk.Klasor); Process.Start("explorer.exe", "\"" + Gunluk.Klasor + "\""); } catch (Exception e) { Gunluk.Yaz("Klasör açılamadı", e); } }, null);
+            menu.Items.Add(uy); menu.Items.Add(so);
             menu.Items.Add(new ToolStripSeparator());
             if (yuk >= 0) menu.Items.Add(new ToolStripMenuItem("Programın yükü: %" + yuk.ToString("0.0") + " işlemci  ·  okuma " + okumaMs.ToString("0") + " ms") { Enabled = false });
             ekle(menu.Items, "Çıkış", false, () => { cikis = true; Close(); }, null);
+        }
+
+        void BaslatDegis()
+        {
+            bool acik = Baslangic.Acik;
+            if (!acik && !Baslangic.Uygun)
+            {
+                MessageBox.Show(this, "Bunun için programı önce Setup ile kurman gerekiyor.", "Orange Monitor"); return;
+            }
+            if (!Baslangic.Ayarla(!acik)) MessageBox.Show(this, "Windows ile başlatma ayarı değiştirilemedi. Ayrıntı hata günlüğünde.", "Orange Monitor");
+        }
+
+        // ------------------------------------------------- sıcaklık uyarısı
+        void UyariDene()
+        {
+            if (mini == null) MiniAc(true);
+            denemeBitis = saat.ElapsedMilliseconds + 8000;
+            if (ayar.Ses) System.Media.SystemSounds.Exclamation.Play();
+            if (kartlar != null) mini.Guncelle(Hazirla.MiniListe(kartlar), new HashSet<string> { "CPU" });
+        }
+        void UyariBak(List<MiniSatir> satirlar)
+        {
+            long t = saat.ElapsedMilliseconds;
+            if (ayar.Uyar)
+            {
+                var yeni = uyari.Bak(satirlar, t);
+                if (ayar.Ses && uyari.Etkin.Count > 0 && t - sonSes >= 60000) { sonSes = t; System.Media.SystemSounds.Exclamation.Play(); }
+                if (yeni.Count > 0 && mini == null && t - sonBalon >= 300000)
+                {
+                    sonBalon = t; // mini liste kapalıysa Windows bildirimi
+                    tepsi.ShowBalloonTip(5000, "Çok sıcak: " + yeni[0].Ad + " " + yeni[0].Sicaklik + "C", "Havalandırmayı ve fanları kontrol et.", ToolTipIcon.Warning);
+                }
+            }
+            if (mini != null) mini.Guncelle(satirlar, t < denemeBitis ? new HashSet<string>(uyari.Etkin) { "CPU" } : uyari.Etkin);
         }
 
         void Dongu()
         {
             var islem = Process.GetCurrentProcess(); var sw = new Stopwatch();
             var cpu0 = islem.TotalProcessorTime; long t0 = Stopwatch.GetTimestamp();
+            int hatalar = 0;
             while (!dur)
             {
+                if (uyku && saat.ElapsedMilliseconds - uykuBasi < 60000) { uyandir.WaitOne(5000); continue; }
+                if (uyku) { sonIyi = saat.ElapsedMilliseconds; uyku = false; yenidenAc = true; } // uyanma haberi gelmediyse
+                if (yenidenAc)
+                {
+                    yenidenAc = false;
+                    for (int i = 0; i < 10 && !dur; i++) Thread.Sleep(500); // sürücüler kendine gelsin
+                    lock (kilit) { if (dur) return; try { kaynak.YenidenAc(); } catch (Exception e) { Gunluk.Yaz("Sensörler yeniden açılamadı", e); } }
+                }
                 List<Kart> yeni = null; string h = null; bool hafif = arkada;
                 sw.Restart();
                 lock (kilit)
                 {
                     if (dur) return;
-                    try { yeni = Hazirla.Kartlar(kaynak.Oku(hafif)); } catch (Exception e) { h = e.Message; }
+                    try { yeni = Hazirla.Kartlar(kaynak.Oku(hafif)); } catch (Exception e) { h = e.Message; Gunluk.Yaz("Sensör okuma hatası", e); }
                 }
+                hatalar = h == null ? 0 : hatalar + 1;
+                if (hatalar > 0 && hatalar % 5 == 0) yenidenAc = true;
                 okumaMs = sw.Elapsed.TotalMilliseconds;
                 double sn = (Stopwatch.GetTimestamp() - t0) / (double)Stopwatch.Frequency;
                 if (sn >= 10)
@@ -256,7 +359,7 @@ namespace OrangeMonitor
                 }
                 try { BeginInvoke((Action)(() => Guncelle(yeni, h))); } catch (InvalidOperationException) { return; }
                 // pencere önde değilse seyrek oku; öne gelince uyandir bekletmeden yeniler
-                uyandir.WaitOne(hafif ? ayar.Yenile * 1000 : 1000);
+                uyandir.WaitOne(hatalar > 0 ? Math.Min(30, 1 << Math.Min(hatalar, 5)) * 1000 : hafif ? ayar.Yenile * 1000 : 1000);
             }
         }
 
@@ -265,7 +368,7 @@ namespace OrangeMonitor
             hata = h;
             if (yeni != null)
             {
-                kartlar = yeni; agac.Guncelle(yeni);
+                sonIyi = saat.ElapsedMilliseconds; kartlar = yeni; agac.Guncelle(yeni);
                 foreach (var k in yeni.Where(k => k.Ana != null))
                 {
                     List<double> g;
@@ -279,7 +382,7 @@ namespace OrangeMonitor
             int sv = 2;
             durum.Text = h == null ? Hazirla.Ozet(yeni, out sv) : "Okuma hatası";
             durum.ForeColor = Renk(sv);
-            if (yeni != null && mini != null) mini.Guncelle(Hazirla.MiniListe(yeni));
+            if (yeni != null) UyariBak(Hazirla.MiniListe(yeni));
             arkada = !Visible || ActiveForm != this;
             if (Visible) { tuval.Refresh(); BoyUydur(); }
         }
@@ -307,7 +410,7 @@ namespace OrangeMonitor
         void Ciz(object s, PaintEventArgs e)
         {
             var g = e.Graphics;
-            int W = Math.Min(tuval.ClientSize.Width, tuval.Width - (tuval.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0)), ara = P(10), kay = tuval.AutoScrollPosition.Y, bas = P(2);
+            int W = tuval.ClientSize.Width, ara = P(10), kay = -tuval.Kay, bas = P(2);
             string not = null;
             if (hata != null) not = "Sensörler okunamadı: " + hata;
             else if (kartlar != null && !kaynak.SurucuVar)
@@ -338,7 +441,8 @@ namespace OrangeMonitor
             }
             if (ayar.Liste) dip += ara / 2;
             icerik = kartlar == null ? 0 : dip;
-            if (tuval.AutoScrollMinSize.Height != dip) tuval.AutoScrollMinSize = new Size(0, dip);
+            if (tuval.Ayarla(dip)) tuval.Invalidate();
+            tuval.CubukCiz(g);
         }
 
         /// <summary>Tek sütun liste. Sade hâlde işe yarayan değerler; "tüm sensörler"de açılır kapanır başlıklar. Alt kenarı döndürür.</summary>

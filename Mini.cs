@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
@@ -13,7 +13,7 @@ namespace OrangeMonitor
     public class Ayar
     {
         static readonly string Yol = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OrangeMonitor", "ayar.txt");
-        public bool Mini, Hayalet, Liste, Yatay, Ayrinti;
+        public bool Mini, Hayalet, Liste, Yatay, Ayrinti, Uyar = true, Ses;
         public int PX = int.MinValue, PY; public int[] Kb = new int[2], Lb = new int[2]; // pencere yeri, kart ve liste boyutu (0 = kendiliğinden)
         public int X = int.MinValue, Y, Saydam = 80, Boyut = 13, Yenile = 2;
         public Dictionary<string, bool> Gruplar = new Dictionary<string, bool>(); // listede elle açılan/kapanan gruplar
@@ -32,7 +32,8 @@ namespace OrangeMonitor
                     if (k == "gizli") a.Gizli = new HashSet<string>(v.Split(',').Where(p => p != ""));
                     if (k == "grup") foreach (var p in v.Split(',').Where(p => p.Length > 2)) a.Gruplar[p.Substring(0, p.Length - 2)] = p.EndsWith("1");
                     if (!sayi) continue;
-                    if (k == "mini") a.Mini = n == 1; else if (k == "hayalet") a.Hayalet = n == 1;
+                    if (k == "uyar") a.Uyar = n == 1; else if (k == "ses") a.Ses = n == 1;
+                    else if (k == "mini") a.Mini = n == 1; else if (k == "hayalet") a.Hayalet = n == 1;
                     else if (k == "yenile") a.Yenile = Math.Max(1, Math.Min(10, n)); else if (k == "px") a.PX = n; else if (k == "py") a.PY = n;
                     else if (k == "kw") a.Kb[0] = n; else if (k == "kh") a.Kb[1] = n; else if (k == "lw") a.Lb[0] = n; else if (k == "lh") a.Lb[1] = n;
                     else if (k == "liste") a.Liste = n == 1; else if (k == "yatay") a.Yatay = n == 1;
@@ -50,13 +51,16 @@ namespace OrangeMonitor
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Yol));
                 Func<int, string> n = v => v.ToString(CultureInfo.InvariantCulture);
-                File.WriteAllLines(Yol, new[] { "mini=" + (Mini ? 1 : 0), "hayalet=" + (Hayalet ? 1 : 0), "x=" + n(X), "y=" + n(Y),
+                string gecici = Yol + ".yeni"; // yarım yazılmış dosya ayarları silmesin
+                File.WriteAllLines(gecici, new[] { "mini=" + (Mini ? 1 : 0), "hayalet=" + (Hayalet ? 1 : 0), "x=" + n(X), "y=" + n(Y),
                     "saydam=" + n(Saydam), "boyut=" + n(Boyut), "gizli=" + string.Join(",", Gizli),
+                    "uyar=" + (Uyar ? 1 : 0), "ses=" + (Ses ? 1 : 0),
                     "yenile=" + n(Yenile), "px=" + n(PX), "py=" + n(PY), "kw=" + n(Kb[0]), "kh=" + n(Kb[1]), "lw=" + n(Lb[0]), "lh=" + n(Lb[1]),
                     "liste=" + (Liste ? 1 : 0), "yatay=" + (Yatay ? 1 : 0), "ayrinti=" + (Ayrinti ? 1 : 0),
                     "grup=" + string.Join(",", Gruplar.Select(p => p.Key + ":" + (p.Value ? 1 : 0))) });
+                if (File.Exists(Yol)) File.Replace(gecici, Yol, null); else File.Move(gecici, Yol);
             }
-            catch (Exception) { }
+            catch (Exception e) { Gunluk.Yaz("Ayarlar kaydedilemedi", e); }
         }
     }
 
@@ -70,6 +74,8 @@ namespace OrangeMonitor
         List<MiniSatir> satirlar = new List<MiniSatir>();
         Font f, fk, fi;
         Point tutma; bool tutuyor; string sonIz; int sayac;
+        HashSet<string> alarm = new HashSet<string>(); int yanma; // yanma: kalan yanıp sönme adımı
+        readonly System.Windows.Forms.Timer yanip = new System.Windows.Forms.Timer { Interval = 500 }; // yalnız uyarı başlayınca çalışır
 
         public Mini(Ayar a, float olcek, ContextMenuStrip menu)
         {
@@ -78,6 +84,8 @@ namespace OrangeMonitor
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
             Text = "Orange Monitor Mini"; BackColor = Color.FromArgb(16, 18, 22); DoubleBuffered = true;
             ContextMenuStrip = menu; Cursor = Cursors.SizeAll;
+            yanip.Tick += (s, e) => { if (--yanma <= 0) yanip.Stop(); Invalidate(); };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += EkranDegisti;
             Uygula();
             if (ayar.X == int.MinValue)
             {
@@ -138,16 +146,25 @@ namespace OrangeMonitor
             if (!ayar.Hayalet) { en = Math.Max(en, P(170)); boy += P(54); }
             if (Size != new Size(en, boy)) { Size = new Size(en, boy); EkranaSigdir(); }
         }
+        void EkranDegisti(object s, EventArgs e) { try { BeginInvoke((Action)EkranaSigdir); } catch (InvalidOperationException) { } } // oyun çözünürlük değiştirdi
+        protected override void Dispose(bool d)
+        {
+            if (d) { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= EkranDegisti; yanip.Dispose(); foreach (var x in new[] { f, fk, fi }) if (x != null) x.Dispose(); }
+            base.Dispose(d);
+        }
         void EkranaSigdir()
         {
             var r = Screen.FromPoint(new Point(ayar.X, ayar.Y)).Bounds;
             Location = new Point(Math.Max(r.Left, Math.Min(ayar.X, r.Right - Width)), Math.Max(r.Top, Math.Min(ayar.Y, r.Bottom - Height)));
         }
 
-        public void Guncelle(List<MiniSatir> hepsi)
+        /// <summary>uyarilar: kırmızı gösterilecek satır adları; gizli satır da uyarı verirse görünür.</summary>
+        public void Guncelle(List<MiniSatir> hepsi, HashSet<string> uyarilar)
         {
-            var yeni = hepsi.Where(s => !ayar.Gizli.Contains(s.Anahtar)).ToList();
-            string iz = string.Join("|", yeni.Select(s => s.Ad + s.Sicaklik + s.Kullanim + s.Seviye));
+            var yeni = hepsi.Where(s => uyarilar.Contains(s.Ad) || !ayar.Gizli.Contains(s.Anahtar)).ToList();
+            if (uyarilar.Any(a => !alarm.Contains(a))) { yanma = 20; yanip.Start(); } // 10 sn yanıp söner, sonra sabit kırmızı kalır
+            alarm = new HashSet<string>(uyarilar);
+            string iz = string.Join("|", yeni.Select(s => s.Ad + s.Sicaklik + s.Kullanim + s.Seviye + alarm.Contains(s.Ad)));
             if (iz != sonIz) { sonIz = iz; satirlar = yeni; Boyutla(); Invalidate(); } // değişmeyen ekranı yeniden çizme
             if (sayac++ % 5 != 0) return;
             // sonradan açılan "hep üstte" pencerelerin altında kalmasın; odak almaz
@@ -171,14 +188,23 @@ namespace OrangeMonitor
             tutuyor = false; ayar.X = Left; ayar.Y = Top; EkranaSigdir(); ayar.X = Left; ayar.Y = Top; ayar.Kaydet();
         }
 
+        /// <summary>Uyarı veren satırın kırmızı zemini. Zemin çizildiyse true: yazılar beyaz olur.</summary>
+        bool AlarmZemin(Graphics g, MiniSatir s, Rectangle r)
+        {
+            if (!alarm.Contains(s.Ad) || (yanip.Enabled && yanma % 2 == 1)) return false;
+            using (var b = new SolidBrush(Color.FromArgb(200, 40, 34))) g.FillRectangle(b, r);
+            return true;
+        }
+
         void YatayCiz(Graphics g)
         {
             int x = P(10), y = P(4);
             if (satirlar.Count == 0) TextRenderer.DrawText(g, "Okunuyor…", f, new Rectangle(x, y, Width, SatirBoy), Pencere.Soluk, Duz);
             foreach (var s in satirlar)
             {
-                int x2 = x; TextRenderer.DrawText(g, s.Ad, f, new Rectangle(x2, y, AdEn(s), SatirBoy), Pencere.Soluk, Duz); x2 += AdEn(s);
-                if (s.Sicaklik != "") { TextRenderer.DrawText(g, s.Sicaklik, fk, new Rectangle(x2, y, SicEn, SatirBoy), Pencere.Renk(s.Seviye), Duz); x2 += SicEn; }
+                bool al = AlarmZemin(g, s, new Rectangle(x - P(5), 0, HucreEn(s) - P(4), SatirBoy + P(8)));
+                int x2 = x; TextRenderer.DrawText(g, s.Ad, f, new Rectangle(x2, y, AdEn(s), SatirBoy), al ? Color.White : Pencere.Soluk, Duz); x2 += AdEn(s);
+                if (s.Sicaklik != "") { TextRenderer.DrawText(g, s.Sicaklik, fk, new Rectangle(x2, y, SicEn, SatirBoy), al ? Color.White : Pencere.Renk(s.Seviye), Duz); x2 += SicEn; }
                 if (s.Kullanim != "") TextRenderer.DrawText(g, s.Kullanim, f, new Rectangle(x2, y, KulEn + P(4), SatirBoy), Pencere.Yazi, Duz);
                 x += HucreEn(s);
             }
@@ -196,8 +222,9 @@ namespace OrangeMonitor
                 TextRenderer.DrawText(g, "Okunuyor…", f, new Rectangle(sol, y, gen, SatirBoy), Pencere.Soluk, b);
             foreach (var s in satirlar)
             {
-                TextRenderer.DrawText(g, s.Ad, f, new Rectangle(sol, y, gen * 38 / 100, SatirBoy), Pencere.Soluk, b);
-                TextRenderer.DrawText(g, s.Sicaklik, fk, new Rectangle(sol + gen * 38 / 100, y, gen * 30 / 100, SatirBoy), Pencere.Renk(s.Seviye), b | TextFormatFlags.Right);
+                bool al = AlarmZemin(g, s, new Rectangle(0, y, Width, SatirBoy));
+                TextRenderer.DrawText(g, s.Ad, f, new Rectangle(sol, y, gen * 38 / 100, SatirBoy), al ? Color.White : Pencere.Soluk, b);
+                TextRenderer.DrawText(g, s.Sicaklik, fk, new Rectangle(sol + gen * 38 / 100, y, gen * 30 / 100, SatirBoy), al ? Color.White : Pencere.Renk(s.Seviye), b | TextFormatFlags.Right);
                 TextRenderer.DrawText(g, s.Kullanim, f, new Rectangle(sol + gen * 68 / 100, y, gen - gen * 68 / 100, SatirBoy), Pencere.Yazi, b | TextFormatFlags.Right);
                 y += SatirBoy;
             }
