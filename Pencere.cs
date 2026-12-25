@@ -287,6 +287,7 @@ namespace OrangeMonitor
             ekle(so.DropDownItems, "Hata günlüğü klasörü", false, () => { try { Directory.CreateDirectory(Gunluk.Klasor); Process.Start("explorer.exe", "\"" + Gunluk.Klasor + "\""); } catch (Exception e) { Gunluk.Yaz("Klasör açılamadı", e); } }, null);
             menu.Items.Add(uy); menu.Items.Add(so);
             menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(new ToolStripMenuItem("Orange Monitor " + typeof(Pencere).Assembly.GetName().Version.ToString(3)) { Enabled = false });
             if (yuk >= 0) menu.Items.Add(new ToolStripMenuItem("Programın yükü: %" + yuk.ToString("0.0") + " işlemci  ·  okuma " + okumaMs.ToString("0") + " ms") { Enabled = false });
             ekle(menu.Items, "Çıkış", false, () => { cikis = true; Close(); }, null);
         }
@@ -328,7 +329,7 @@ namespace OrangeMonitor
         void Dongu()
         {
             var islem = Process.GetCurrentProcess(); var sw = new Stopwatch();
-            var cpu0 = islem.TotalProcessorTime; long t0 = Stopwatch.GetTimestamp();
+            double cpu0 = CpuYuk.ProgramSn(islem); long t0 = Stopwatch.GetTimestamp();
             int hatalar = 0;
             while (!dur)
             {
@@ -353,8 +354,8 @@ namespace OrangeMonitor
                 double sn = (Stopwatch.GetTimestamp() - t0) / (double)Stopwatch.Frequency;
                 if (sn >= 10)
                 {
-                    islem.Refresh(); var c = islem.TotalProcessorTime;
-                    yuk = 100 * (c - cpu0).TotalSeconds / sn / Environment.ProcessorCount;
+                    double c = CpuYuk.ProgramSn(islem);
+                    yuk = 100 * (c - cpu0) / sn / Environment.ProcessorCount;
                     cpu0 = c; t0 = Stopwatch.GetTimestamp();
                 }
                 try { BeginInvoke((Action)(() => Guncelle(yeni, h))); } catch (InvalidOperationException) { return; }

@@ -33,6 +33,7 @@ namespace OrangeMonitor
         static readonly Dictionary<SensorType, string> turAd = Enum.GetValues(typeof(SensorType)).Cast<SensorType>().Distinct().ToDictionary(x => x, x => x.ToString());
         readonly HashSet<IHardware> bozuk = new HashSet<IHardware>(); // son okuması başarısız: eski değeri gösterilmez
         bool asilGpuVar;
+        CpuYuk cpuYuk; int cpuSayisi;
 
         /// <summary>Tür aralığı ile yük sınırının büyüğü: hiçbir cihaz arka planda zamanın %1'inden fazlasını yiyemez.</summary>
         int Aralik(IHardware h, bool hafif)
@@ -59,6 +60,7 @@ namespace OrangeMonitor
             {
                 bool ilk = !son.ContainsKey(h);
                 son[h] = simdi;
+                if (h.HardwareType == HardwareType.Cpu && cpuYuk != null) cpuYuk.Oku();
                 try { h.Update(); bozuk.Remove(h); }
                 catch (Exception e) { Gunluk.Yaz("Okunamadı: " + h.Name, e); bozuk.Add(h); } // tek bozuk cihaz diğerlerini durdurmasın
                 double gecen = saat.Elapsed.TotalMilliseconds - simdi, ort;
@@ -66,9 +68,24 @@ namespace OrangeMonitor
                 foreach (var x in h.Sensors) if (x.ValuesTimeWindow != TimeSpan.Zero) x.ValuesTimeWindow = TimeSpan.Zero; // kütüphane 24 saatlik geçmiş biriktirmesin
             }
             if (!bozuk.Contains(h)) foreach (var x in h.Sensors)
-                if (x.Value.HasValue && !float.IsNaN(x.Value.Value) && !float.IsInfinity(x.Value.Value))
+                if (h.HardwareType == HardwareType.Cpu && x.SensorType == SensorType.Load && cpuYuk != null && cpuYuk.Var)
+                {
+                    double? y = CpuKullanim(x);
+                    if (y != null) s.Add(new Olcum { Tur = "Load", Ad = x.Name, Deger = y.Value });
+                }
+                else if (x.Value.HasValue && !float.IsNaN(x.Value.Value) && !float.IsInfinity(x.Value.Value))
                     s.Add(new Olcum { Tur = turAd[x.SensorType], Ad = x.Name, Deger = x.Value.Value });
             foreach (var a in h.SubHardware) Topla(a, s, hafif);
+        }
+
+        /// <summary>Kütüphanedeki sıra: 0 toplam, 1 en yüklü çekirdek, 2 ve sonrası iş parçacıkları.</summary>
+        double? CpuKullanim(ISensor x)
+        {
+            if (!cpuYuk.Hazir) return null; // ilk okumada yüzde yok
+            if (x.Index == 0) return cpuYuk.Toplam;
+            if (cpuSayisi != 1) return null;
+            if (x.Index == 1) return cpuYuk.Is.Max();
+            return x.Index - 2 < cpuYuk.Is.Length ? cpuYuk.Is[x.Index - 2] : null;
         }
 
         public List<Donanim> Oku(bool hafif)
@@ -76,10 +93,11 @@ namespace OrangeMonitor
             if (pc == null)
             {
                 var yeni = new Computer { IsCpuEnabled = true, IsGpuEnabled = true, IsMemoryEnabled = true, IsMotherboardEnabled = true, IsStorageEnabled = true };
-                yeni.Open(); pc = yeni;
+                yeni.Open(); pc = yeni; cpuYuk = new CpuYuk();
             }
             var liste = pc.Hardware;
             asilGpuVar = liste.Any(h => h.HardwareType == HardwareType.GpuNvidia);
+            cpuSayisi = liste.Count(h => h.HardwareType == HardwareType.Cpu);
             var sonuc = new List<Donanim>();
             foreach (var h in liste)
             {
@@ -93,8 +111,13 @@ namespace OrangeMonitor
             return sonuc;
         }
 
-        public string Rapor() { return pc == null ? "Sensörler henüz açılmadı." : pc.GetReport(); }
-        public void Kapat() { var p = pc; pc = null; son.Clear(); sure.Clear(); bozuk.Clear(); if (p != null) p.Close(); }
+        public string Rapor() { return pc == null ? "Sensörler henüz açılmadı." : CpuKarsilastir() + pc.GetReport(); }
+        string CpuKarsilastir()
+        {
+            var k = pc.Hardware.Where(h => h.HardwareType == HardwareType.Cpu).SelectMany(h => h.Sensors).FirstOrDefault(x => x.SensorType == SensorType.Load && x.Index == 0);
+            return "CPU kullanımı: gösterilen " + cpuYuk.Toplam + ", Processor Time " + cpuYuk.Sure + ", çevrim " + cpuYuk.Cevrim + ", kütüphane " + (k == null ? null : k.Value) + "\r\n\r\n";
+        }
+        public void Kapat() { if (cpuYuk != null) { cpuYuk.Kapat(); cpuYuk = null; } var p = pc; pc = null; son.Clear(); sure.Clear(); bozuk.Clear(); if (p != null) p.Close(); }
         /// <summary>Uykudan dönüşte ya da art arda hatada cihazları baştan tanır (sonraki okumada açılır).</summary>
         public void YenidenAc() { Kapat(); }
     }

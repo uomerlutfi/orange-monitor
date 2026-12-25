@@ -6,7 +6,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Orange Monitor")]
 [assembly: AssemblyProduct("Orange Monitor")]
 [assembly: AssemblyCompany("Orange Yazılım")]
-[assembly: AssemblyVersion("1.5.1.0")]
+[assembly: AssemblyVersion("1.5.4.0")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")]
 
 namespace OrangeMonitor
